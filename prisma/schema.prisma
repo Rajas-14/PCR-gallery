@@ -1,0 +1,99 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  PHOTOGRAPHER
+}
+
+enum MetricAction {
+  QR_SCAN
+  VIEW
+  DOWNLOAD
+  FAVORITE
+}
+
+model User {
+  id              String   @id @default(cuid())
+  name            String
+  email           String   @unique
+  role            UserRole @default(PHOTOGRAPHER)
+  instagramHandle String?
+  createdAt       DateTime @default(now())
+
+  photos          Photo[]
+}
+
+model Event {
+  id            String    @id @default(cuid())
+  slug          String    @unique // e.g., "horizon-night-2026"
+  title         String
+  eventDate     DateTime
+  location      String
+  accessPinHash String    // bcrypt hash of the 4-6 digit event PIN
+  expiresAt     DateTime?
+  isPublished   Boolean   @default(false)
+  coverPhotoUrl String?
+  createdAt     DateTime  @default(now())
+
+  chapters      Chapter[]
+  photos        Photo[]
+  metrics       EventMetric[]
+
+  @@index([slug])
+}
+
+model Chapter {
+  id        String @id @default(cuid())
+  eventId   String
+  name      String // e.g., "Inauguration", "Performances", "Crowd"
+  sortOrder Int    @default(0)
+
+  event     Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  photos    Photo[]
+
+  @@unique([eventId, name])
+  @@index([eventId, sortOrder])
+}
+
+model Photo {
+  id             String   @id @default(cuid())
+  eventId        String
+  chapterId      String?
+  photographerId String
+  thumbUrl       String   // Lightweight WebP thumbnail for fast 4G grid loading
+  webUrl         String   // High-res WebP/JPEG for lightbox & downloads
+  originalKey    String   // Private R2 object key
+  width          Int
+  height         Int
+  exifJson       Json?    // Camera, lens, ISO, shutter, aperture
+  isFeatured     Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  event          Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  chapter        Chapter?      @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  photographer   User          @relation(fields: [photographerId], references: [id], onDelete: Restrict)
+  metrics        EventMetric[]
+
+  @@index([eventId, chapterId])
+  @@index([eventId, isFeatured])
+}
+
+model EventMetric {
+  id         String       @id @default(cuid())
+  eventId    String
+  photoId    String?
+  actionType MetricAction
+  createdAt  DateTime     @default(now())
+
+  event      Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  photo      Photo? @relation(fields: [photoId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, actionType])
+}

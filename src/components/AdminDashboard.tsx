@@ -11,6 +11,11 @@ import {
   Camera,
   CalendarDays,
   ScanLine,
+  Eye,
+  Download,
+  Heart,
+  Trash2,
+  EyeOff,
   ArrowLeft,
 } from "lucide-react";
 
@@ -22,8 +27,11 @@ type AdminEventRow = {
   location: string;
   isPublished: boolean;
   photoCount: number;
-  qrScans: number;
   chapterCount: number;
+  qrScans: number;
+  views: number;
+  downloads: number;
+  favorites: number;
 };
 
 interface AdminDashboardProps {
@@ -32,6 +40,9 @@ interface AdminDashboardProps {
     events: number;
     photos: number;
     qrScans: number;
+    views: number;
+    downloads: number;
+    favorites: number;
   };
 }
 
@@ -43,6 +54,7 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
   const [pin, setPin] = useState("");
   const [chapters, setChapters] = useState("Inauguration, Performances, Crowd");
   const [submitting, setSubmitting] = useState(false);
+  const [busySlug, setBusySlug] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
@@ -84,9 +96,49 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
     }
   }
 
+  async function handleTogglePublish(ev: AdminEventRow) {
+    setBusySlug(ev.slug);
+    try {
+      const res = await fetch(`/api/events/${ev.slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isPublished: !ev.isPublished }),
+      });
+      if (res.ok) router.refresh();
+    } finally {
+      setBusySlug(null);
+    }
+  }
+
+  async function handleDeleteEvent(ev: AdminEventRow) {
+    if (
+      !window.confirm(
+        `Delete "${ev.title}" and all ${ev.photoCount} photos from Neon & Cloudinary?`
+      )
+    ) {
+      return;
+    }
+
+    setBusySlug(ev.slug);
+    try {
+      const res = await fetch(`/api/events/${ev.slug}`, { method: "DELETE" });
+      if (res.ok) router.refresh();
+    } finally {
+      setBusySlug(null);
+    }
+  }
+
+  const statCards = [
+    { label: "Total Events", value: totals.events, icon: CalendarDays },
+    { label: "Hosted Frames", value: totals.photos, icon: Camera },
+    { label: "QR Unlocks", value: totals.qrScans, icon: ScanLine },
+    { label: "Lightbox Views", value: totals.views, icon: Eye },
+    { label: "Downloads", value: totals.downloads, icon: Download },
+    { label: "Saved / Favs", value: totals.favorites, icon: Heart },
+  ];
+
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
-      {/* Header */}
+    <div className="mx-auto max-w-6xl space-y-8">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-6">
         <div>
           <Link
@@ -99,7 +151,7 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
             PCR Admin Dashboard
           </h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Create events, generate QR codes, and track gallery engagement
+            Create events, generate QR codes, and track live gallery analytics
           </p>
         </div>
 
@@ -112,34 +164,21 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
         </Link>
       </header>
 
-      {/* Live SQL Aggregate KPI Cards */}
-      <section className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5">
-          <div className="flex items-center justify-between text-xs text-zinc-400">
-            <span>Total Events</span>
-            <CalendarDays className="h-4 w-4 text-zinc-500" />
-          </div>
-          <p className="mt-3 text-3xl font-semibold">{totals.events}</p>
-        </div>
-
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5">
-          <div className="flex items-center justify-between text-xs text-zinc-400">
-            <span>Hosted Frames</span>
-            <Camera className="h-4 w-4 text-zinc-500" />
-          </div>
-          <p className="mt-3 text-3xl font-semibold">{totals.photos}</p>
-        </div>
-
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5">
-          <div className="flex items-center justify-between text-xs text-zinc-400">
-            <span>QR Gallery Unlocks</span>
-            <ScanLine className="h-4 w-4 text-zinc-500" />
-          </div>
-          <p className="mt-3 text-3xl font-semibold">{totals.qrScans}</p>
-        </div>
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {statCards.map((stat) => {
+          const Icon = stat.icon;
+          return (
+            <div key={stat.label} className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>{stat.label}</span>
+                <Icon className="h-3.5 w-3.5 text-zinc-500" />
+              </div>
+              <p className="mt-2 text-2xl font-semibold">{stat.value}</p>
+            </div>
+          );
+        })}
       </section>
 
-      {/* Create New Event Form */}
       <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <Plus className="h-4 w-4 text-zinc-400" />
@@ -183,7 +222,9 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs text-zinc-400">Attendee Access PIN (4–8 digits)</label>
+            <label className="mb-1.5 block text-xs text-zinc-400">
+              Attendee Access PIN (4–8 digits)
+            </label>
             <input
               type="text"
               inputMode="numeric"
@@ -225,7 +266,6 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
         </form>
       </section>
 
-      {/* Events Table (Replaces ALL EVENT DATA Spreadsheet) */}
       <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950">
         <div className="border-b border-zinc-800 px-6 py-4">
           <h2 className="text-base font-semibold">All PCR Events</h2>
@@ -236,9 +276,9 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
             <thead className="border-b border-zinc-800 bg-zinc-900/50 text-zinc-400">
               <tr>
                 <th className="px-6 py-3 font-medium">Event</th>
-                <th className="px-4 py-3 font-medium">Date</th>
-                <th className="px-4 py-3 font-medium">Frames</th>
-                <th className="px-4 py-3 font-medium">QR Unlocks</th>
+                <th className="px-3 py-3 font-medium">Status</th>
+                <th className="px-3 py-3 font-medium">Frames</th>
+                <th className="px-3 py-3 font-medium">QR / Views / DL</th>
                 <th className="px-6 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
@@ -248,26 +288,45 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
                   <td className="px-6 py-4">
                     <p className="font-medium text-zinc-100">{ev.title}</p>
                     <p className="text-[11px] text-zinc-500">
-                      {ev.location} · {ev.chapterCount} chapters
+                      {ev.eventDate} · {ev.location}
                     </p>
                   </td>
-                  <td className="px-4 py-4 text-zinc-300">{ev.eventDate}</td>
-                  <td className="px-4 py-4 text-zinc-200">{ev.photoCount}</td>
-                  <td className="px-4 py-4 text-zinc-200">{ev.qrScans}</td>
+                  <td className="px-3 py-4">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium ${
+                        ev.isPublished
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      {ev.isPublished ? "Live" : "Hidden"}
+                    </span>
+                  </td>
+                  <td className="px-3 py-4 text-zinc-200">{ev.photoCount}</td>
+                  <td className="px-3 py-4 text-zinc-300">
+                    {ev.qrScans} / {ev.views} / {ev.downloads}
+                  </td>
                   <td className="px-6 py-4">
-                    <div className="flex items-center justify-end gap-2">
-                      <Link
-                        href="/admin/upload"
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-zinc-300 hover:border-zinc-600 hover:text-white"
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => handleTogglePublish(ev)}
+                        disabled={busySlug === ev.slug}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-50"
+                        title={ev.isPublished ? "Hide event" : "Publish event"}
                       >
-                        <Upload className="h-3.5 w-3.5" /> Upload
-                      </Link>
+                        {ev.isPublished ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
                       <a
                         href={`/api/events/${ev.slug}/qr`}
                         download={`${ev.slug}-qr.png`}
                         className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-zinc-300 hover:border-zinc-600 hover:text-white"
+                        title="Download QR PNG"
                       >
-                        <QrCode className="h-3.5 w-3.5" /> QR PNG
+                        <QrCode className="h-3.5 w-3.5" />
                       </a>
                       <Link
                         href={`/e/${ev.slug}`}
@@ -275,6 +334,14 @@ export default function AdminDashboard({ events, totals }: AdminDashboardProps) 
                       >
                         <ExternalLink className="h-3.5 w-3.5" /> Open
                       </Link>
+                      <button
+                        onClick={() => handleDeleteEvent(ev)}
+                        disabled={busySlug === ev.slug}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-zinc-400 hover:border-red-500/60 hover:text-red-400 disabled:opacity-50"
+                        title="Delete event"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </td>
                 </tr>

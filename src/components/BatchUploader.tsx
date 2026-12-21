@@ -69,11 +69,19 @@ export default function BatchUploader({ events: initialEvents }: { events: Event
     }
   }
 
-  async function compressIfNeeded(file: File): Promise<File> {
-    const MAX_BYTES = 8.5 * 1024 * 1024; // stay safely under Cloudinary's 10 MB limit
-    if (file.size <= MAX_BYTES) return file;
+  async function loadPcrLogo(): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Missing /pcr-logo.png in public folder"));
+      img.src = "/pcr-logo.png";
+    });
+  }
 
+  async function watermarkAndOptimize(file: File, logo: HTMLImageElement): Promise<File> {
+    const MAX_BYTES = 8.5 * 1024 * 1024; // stay safely under Cloudinary's 10 MB limit
     const bitmap = await createImageBitmap(file);
+
     const MAX_EDGE = 3000;
     const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
     const width = Math.round(bitmap.width * scale);
@@ -83,22 +91,43 @@ export default function BatchUploader({ events: initialEvents }: { events: Event
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return file;
+    if (!ctx) {
+      bitmap.close();
+      throw new Error("Could not initialize canvas");
+    }
 
+    // 1. Draw the photo
     ctx.drawImage(bitmap, 0, 0, width, height);
     bitmap.close();
 
-    let quality = 0.9;
+    // 2. Compulsory bottom-right PCR logo stamp (scaled proportionally to image width)
+    const logoWidth = Math.round(Math.max(110, width * 0.14));
+    const logoHeight = Math.round((logo.height / logo.width) * logoWidth);
+    const margin = Math.round(Math.max(18, width * 0.025));
+    const x = width - logoWidth - margin;
+    const y = height - logoHeight - margin;
+
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+    ctx.shadowBlur = Math.round(logoWidth * 0.08);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 2;
+    ctx.drawImage(logo, x, y, logoWidth, logoHeight);
+    ctx.restore();
+
+    // 3. Export JPEG under Cloudinary's size cap
+    let quality = 0.92;
     let blob: Blob | null = await new Promise((res) =>
       canvas.toBlob(res, "image/jpeg", quality)
     );
 
     if (blob && blob.size > MAX_BYTES) {
-      quality = 0.8;
+      quality = 0.82;
       blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", quality));
     }
 
-    if (!blob) return file;
+    if (!blob) throw new Error("Failed to encode watermarked image");
     return new File([blob], file.name.replace(/\.\w+$/, ".jpg"), {
       type: "image/jpeg",
     });
@@ -111,6 +140,21 @@ export default function BatchUploader({ events: initialEvents }: { events: Event
 
     setBusy(true);
     setItems(files.map((f) => ({ name: f.name, status: "queued" })));
+
+    let logo: HTMLImageElement;
+    try {
+      logo = await loadPcrLogo();
+    } catch (err) {
+      setItems(
+        files.map((f) => ({
+          name: f.name,
+          status: "error",
+          message: err instanceof Error ? err.message : "Logo load failed",
+        }))
+      );
+      setBusy(false);
+      return;
+    }
 
     const signRes = await fetch("/api/upload/sign", {
       method: "POST",
@@ -131,18 +175,14 @@ export default function BatchUploader({ events: initialEvents }: { events: Event
       setItems((prev) =>
         prev.map((it, idx) =>
           idx === i
-            ? {
-                ...it,
-                status: "uploading",
-                message: file.size > 8.5 * 1024 * 1024 ? "Optimizing & uploading..." : "Uploading...",
-              }
+            ? { ...it, status: "uploading", message: "Watermarking & uploading..." }
             : it
         )
       );
 
       try {
         const exifJson = await extractExif(file);
-        const uploadFile = await compressIfNeeded(file);
+        const uploadFile = await watermarkAndOptimize(file, logo);
 
         const formData = new FormData();
         formData.append("file", uploadFile);
@@ -196,7 +236,11 @@ export default function BatchUploader({ events: initialEvents }: { events: Event
         setItems((prev) =>
           prev.map((it, idx) =>
             idx === i
-              ? { ...it, status: "done", message: exifJson?.camera ? String(exifJson.camera) : "Saved" }
+              ? {
+                  ...it,
+                  status: "done",
+                  message: exifJson?.camera ? `${exifJson.camera} · Logo stamped` : "Logo stamped",
+                }
               : it
           )
         );
@@ -238,8 +282,8 @@ export default function BatchUploader({ events: initialEvents }: { events: Event
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div className="flex items-center justify-between">
-        <Link href="/" className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white">
-          <ArrowLeft className="h-4 w-4" /> Back to Galleries
+        <Link href="/admin" className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white">
+          <ArrowLeft className="h-4 w-4" /> Back to Dashboard
         </Link>
         {currentEvent && (
           <Link
@@ -308,10 +352,10 @@ export default function BatchUploader({ events: initialEvents }: { events: Event
         <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-zinc-800 bg-zinc-900/40 px-6 py-10 text-center transition hover:border-zinc-600">
           <Upload className="h-7 w-7 text-zinc-400" />
           <p className="mt-3 text-sm font-medium text-zinc-200">
-            {busy ? "Uploading batch..." : "Click to select event photos (JPEG, PNG, WebP)"}
+            {busy ? "Watermarking & uploading batch..." : "Click to select event photos (JPEG, PNG, WebP)"}
           </p>
           <p className="mt-1 text-xs text-zinc-500">
-            EXIF preserved · Large camera files (&gt;8.5 MB) auto-optimized in your browser
+            PCR logo auto-stamped bottom right · EXIF preserved · Auto-optimized under 10 MB
           </p>
           <input
             type="file"
